@@ -8,6 +8,8 @@ from urllib.parse import quote_plus, urljoin, urlparse
 from urllib.request import Request, urlopen
 import re
 import webbrowser
+import urllib.request
+import urllib.error
 
 
 @dataclass
@@ -289,65 +291,54 @@ class TerminalSearchBrowser:
     def __init__(
         self,
         max_results: int = 5,
-        user_agent: str = "Mozilla/5.0",
+        user_agent: str = None,
         default_search_language: str = DEFAULT_SEARCH_LANGUAGE,
     ):
         self.max_results = max_results
-        self.user_agent = user_agent
+        self.user_agent = user_agent or (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        )
         self.default_search_language = default_search_language
         self.last_results: List[SearchResult] = []
 
+    # ---------- métodos privados ----------
     def _ddg_locale(self, language: Optional[str] = None) -> str:
-        """
-        Retorna o locale usado pelo DuckDuckGo.
-
-        Padrão: pt-BR (br-pt).
-        Chamadas externas podem sobrescrever com outro idioma.
-        """
         lang = (language or self.default_search_language or "pt-BR").strip().lower()
-
         aliases = {
-            "pt-br": "br-pt",
-            "pt_br": "br-pt",
-            "pt": "br-pt",
-            "pt-pt": "pt-pt",
-            "pt_pt": "pt-pt",
-            "en-us": "us-en",
-            "en_us": "us-en",
-            "en": "us-en",
-            "en-gb": "uk-en",
-            "en_gb": "uk-en",
-            "es-es": "es-es",
-            "es_es": "es-es",
-            "fr-fr": "fr-fr",
-            "fr_fr": "fr-fr",
-            "it-it": "it-it",
-            "it_it": "it-it",
-            "de-de": "de-de",
-            "de_de": "de-de",
+            "pt-br": "br-pt", "pt_br": "br-pt", "pt": "br-pt",
+            "pt-pt": "pt-pt", "pt_pt": "pt-pt",
+            "en-us": "us-en", "en_us": "us-en", "en": "us-en",
+            "en-gb": "uk-en", "en_gb": "uk-en",
+            "es-es": "es-es", "es_es": "es-es",
+            "fr-fr": "fr-fr", "fr_fr": "fr-fr",
+            "it-it": "it-it", "it_it": "it-it",
+            "de-de": "de-de", "de_de": "de-de",
         }
-
         return aliases.get(lang, lang if "-" in lang else "br-pt")
 
-    def _fetch_html(self, url: str) -> str:
+    def _fetch_html(self, url: str):
+        """
+        Baixa o HTML de uma URL.
+        Retorna uma tupla (html: str, final_url: str) para que o export_text
+        possa usar a URL real após redirecionamentos.
+        """
         req = Request(url, headers={"User-Agent": self.user_agent})
         with urlopen(req, timeout=20) as response:
+            final_url = response.geturl()
             charset = response.headers.get_content_charset() or "utf-8"
             data = response.read()
-        return data.decode(charset, errors="replace")
+        return data.decode(charset, errors="replace"), final_url
 
     def _looks_like_url(self, text: str) -> bool:
         text = text.strip()
         if not text:
             return False
-
         parsed = urlparse(text)
         if parsed.scheme in {"http", "https", "ftp"} and parsed.netloc:
             return True
-
         if " " not in text and "." in text and not text.startswith(("search ", "buscar ")):
             return True
-
         return False
 
     def _normalize_url(self, text: str) -> str:
@@ -357,6 +348,7 @@ class TerminalSearchBrowser:
             return text
         return "https://" + text
 
+    # ---------- métodos públicos ----------
     def open_in_default_browser(self, url: str) -> bool:
         return webbrowser.open(self._normalize_url(url), new=2)
 
@@ -367,7 +359,9 @@ class TerminalSearchBrowser:
 
         ddg_locale = self._ddg_locale(language)
         search_url = f"https://html.duckduckgo.com/html/?q={quote_plus(term)}&kl={quote_plus(ddg_locale)}"
-        html = self._fetch_html(search_url)
+
+        # search só precisa do HTML, ignora a final_url
+        html, _ = self._fetch_html(search_url)
 
         parser = _DuckDuckGoParser()
         parser.feed(html)
@@ -395,13 +389,16 @@ class TerminalSearchBrowser:
 
     def export_text(self, url: str, path: Optional[str] = None) -> str:
         """
-        Exporta conteúdo textual limpo e legível de uma página.
-        Em Wikipédia, remove menus, idiomas, rodapés, referências e links externos.
+        Exporta conteúdo textual limpo da página.
+        Utiliza a URL real após redirecionamentos (importante para páginas da
+        Wikipédia acessadas via DuckDuckGo).
         """
         url = self._normalize_url(url)
-        html = self._fetch_html(url)
+        html, final_url = self._fetch_html(url)
 
-        parser = _ReadableTextParser(url)
+        # Para que o parser aplique as regras corretas (ex: Wikipédia),
+        # usamos a URL final depois do redirecionamento.
+        parser = _ReadableTextParser(final_url)
         parser.feed(html)
         text = parser.get_text()
 
