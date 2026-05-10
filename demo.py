@@ -11,10 +11,6 @@
 # 8. Integração com outro código Python
 # 9. Adaptação para versões que suportem parâmetro de idioma
 
-# Dependendo da sua versão do PYbrowser, este script tenta importar:
-# - PYbrowser_ptbr.py
-# - PYbrowser.py
-
 # Se houver diferenças pequenas na assinatura de métodos, o script detecta
 # e contorna isso de forma segura.
 
